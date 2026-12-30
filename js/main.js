@@ -21,48 +21,6 @@
 
   document.getElementById('year').textContent = new Date().getFullYear();
 
-  // Next gathering, computed in Vienna time so visitors anywhere see the right one.
-  // day: 0 = Sunday. start/end in minutes from midnight.
-  var gatherings = [
-    { day: 0, start: 600, end: 750, key: 'sun' },
-    { day: 1, start: 1050, end: 1140, key: 'mon' },
-    { day: 3, start: 1020, end: 1110, key: 'wed' }
-  ];
-
-  function viennaNow() {
-    var parts = new Intl.DateTimeFormat('en-GB', {
-      timeZone: 'Europe/Vienna', weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false
-    }).formatToParts(new Date());
-    var get = function (type) { return parts.find(function (p) { return p.type === type; }).value; };
-    var day = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(get('weekday'));
-    return { day: day, min: (parseInt(get('hour'), 10) % 24) * 60 + parseInt(get('minute'), 10) };
-  }
-  function fmt(m) { return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'); }
-  function tpl(s, v) { return s.replace(/\{(\w+)\}/g, function (_, k) { return v[k]; }); }
-
-  function nextGathering() {
-    var now = viennaNow(), best = null;
-    gatherings.forEach(function (g) {
-      var delta = (g.day - now.day) * 1440 + (g.start - now.min);
-      var live = g.day === now.day && now.min >= g.start && now.min < g.end;
-      if (!live && delta <= 0) delta += 7 * 1440;
-      if (live) delta = 0;
-      if (!best || delta < best.delta) best = { g: g, delta: delta, live: live };
-    });
-    return best;
-  }
-
-  var el = document.getElementById('nextService');
-  if (el && t.days) {
-    try {
-      var n = nextGathering();
-      var label = t.labels[n.g.key];
-      el.textContent = n.live
-        ? tpl(t.now, { label: label, end: fmt(n.g.end) })
-        : tpl(t.next, { label: label, day: t.days[n.g.day], time: fmt(n.g.start) });
-    } catch (e) { /* leave empty */ }
-  }
-
   // Map: load Google only after an explicit click (privacy).
   var map = document.getElementById('map');
   var loadBtn = document.getElementById('loadMap');
@@ -79,24 +37,85 @@
     });
   }
 
-  // Hero logo intro: loops continuously, fading out at the end of each pass so the restart is smooth.
-  // Skipped (static final frame) for reduced-motion and data-saver visitors.
-  var hero = document.getElementById('hero');
-  var hv = document.getElementById('heroVideo');
-  if (hero && hv) {
-    var conn = navigator.connection || {};
-    var skip = (window.matchMedia && (matchMedia('(prefers-reduced-motion: reduce)').matches || matchMedia('(max-width: 860px)').matches)) || conn.saveData;
-    if (!skip) {
-      hero.classList.add('will-play');
-      hv.src = (window.matchMedia && matchMedia('(max-width: 860px)').matches) ? hv.getAttribute('data-small') : hv.getAttribute('data-large');
-      hv.addEventListener('playing', function () { hero.classList.add('video-on'); });
-      hv.addEventListener('timeupdate', function () {
-        hero.classList.toggle('fade-out', !!hv.duration && hv.duration - hv.currentTime < 0.7);
+  // Hero photo row: the centre photo opens wide, then hands over to the next one.
+  // Each photo is a full-size image cut to a rounded pill, so nothing is stretched.
+  var row = document.getElementById('heroRow');
+  if (row) {
+    var pills = Array.prototype.slice.call(row.children);
+    var count = pills.length, half = count / 2;
+    var focus = pills.map(function (p) { return parseFloat(p.getAttribute('data-focus')); });
+    var calm = !!window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    // pill size by distance from the centre: [distance, width, height] as a share of the row height
+    var SIZES = [[0, 1.2, 1], [1, 0.33, 0.84], [2, 0.235, 0.7], [3, 0.15, 0.56], [3.5, 0, 0.48]];
+    var HOLD = 2900, MOVE = 1100;
+    var at = 0, from = 0, to = 0, started = 0, nextAt = performance.now() + 1900, held = false, seen = true, raf = 0, H = 0, W = 0;
+    var sizeAt = function (d) {
+      d = Math.abs(d);
+      var i = 1; while (i < SIZES.length - 1 && d > SIZES[i][0]) i++;
+      var a = SIZES[i - 1], b = SIZES[i], k = Math.min(1, (d - a[0]) / (b[0] - a[0]));
+      return [a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
+    };
+    var around = function (d) { return ((d + half) % count + count) % count - half; };
+    var loadPhoto = function (p) {
+      var img = p.firstElementChild, src = img.getAttribute('data-src');
+      if (src) { img.src = src; img.removeAttribute('data-src'); }
+    };
+    var draw = function () {
+      var fit = window.innerWidth < 700 ? Math.min(1, window.innerWidth / (H * 2.35)) : 1, gap = H * 0.022;
+      var list = pills.map(function (p, i) {
+        var d = around(i - at), z = sizeAt(d);
+        if (Math.abs(d) < 5) loadPhoto(p);
+        return { i: i, d: d, w: z[0] * H * fit, k: z[1], g: gap * Math.min(1, z[0] / 0.1) };
+      }).sort(function (a, b) { return a.d - b.d; });
+      var x = -list.reduce(function (s, o) { return s + o.w + o.g; }, 0) / 2;
+      list.forEach(function (o) {
+        var w = Math.min(W, o.w / o.k), left = Math.max(0, Math.min(W - w, focus[o.i] * W - w / 2));
+        var r = Math.min(w / 2, H * (o.w / H > 0.6 ? 0.09 : 0.17)), st = pills[o.i].style;
+        st.transform = 'translateX(' + (x + o.g / 2 - left * o.k) + 'px) scale(' + o.k + ')';
+        st.clipPath = 'inset(0 ' + (W - w - left) + 'px 0 ' + left + 'px round ' + r + 'px)';
+        st.visibility = o.w < 2 ? 'hidden' : 'visible';
+        x += o.w + o.g;
       });
-      hv.addEventListener('error', function () { hero.classList.remove('will-play'); });
-      var p = hv.play();
-      if (p && p.catch) p.catch(function () { hero.classList.remove('will-play'); });
+    };
+    var ease = function (u) { return u < 0.5 ? 8 * Math.pow(u, 4) : 1 - Math.pow(-2 * u + 2, 4) / 2; };
+    var tick = function (now) {
+      if (started) {
+        var u = calm ? 1 : Math.max(0, Math.min(1, (now - started) / MOVE));
+        at = from + (to - from) * ease(u);
+        if (u === 1) { at = ((to % count) + count) % count; started = 0; }
+        draw();
+      } else if (!calm && !held && now > nextAt) { turn(1); }
+      raf = seen ? requestAnimationFrame(tick) : 0;
+    };
+    var turn = function (k) { from = at; to = at + k; started = performance.now(); nextAt = started + HOLD; };
+    var measure = function () { H = row.clientHeight; W = H * 1.2; draw(); };
+    pills.forEach(function (p, i) {
+      p.addEventListener('click', function () { var k = Math.round(around(i - at)); if (!started && k) turn(k); });
+    });
+    var startX = null;
+    row.addEventListener('pointerdown', function (e) { startX = e.clientX; });
+    window.addEventListener('pointerup', function (e) {
+      if (startX !== null && Math.abs(e.clientX - startX) > 40 && !started) turn(e.clientX < startX ? 1 : -1);
+      startX = null;
+    });
+    // stay still while someone points at the photos or moves through them with the keyboard
+    var hold = function () { held = true; };
+    var release = function () { held = false; nextAt = Math.max(nextAt, performance.now() + 900); };
+    row.addEventListener('pointerenter', function (e) { if (e.pointerType === 'mouse') hold(); });
+    row.addEventListener('pointerleave', function (e) { if (e.pointerType === 'mouse') release(); });
+    row.addEventListener('focusin', function (e) { if (e.target.matches(':focus-visible')) hold(); });
+    row.addEventListener('focusout', release);
+    if ('IntersectionObserver' in window) {
+      new IntersectionObserver(function (en) {
+        seen = en[en.length - 1].isIntersecting;
+        if (seen && !raf) raf = requestAnimationFrame(tick);
+      }).observe(row);
     }
+    window.addEventListener('load', function () { pills.forEach(loadPhoto); });
+    window.addEventListener('resize', measure);
+    row.classList.add('on');
+    measure();
+    raf = requestAnimationFrame(tick);
   }
 
   // Photo gallery lightbox

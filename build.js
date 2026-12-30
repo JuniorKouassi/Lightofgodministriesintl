@@ -31,6 +31,10 @@ const LINKS = {
 // While empty, the page shows only the "call or WhatsApp us" card (no details are invented).
 const GIVE = { holder: 'The Light of God Ministries', iban: 'AT74 3200 0000 1342 0641', bic: 'RLNWATWW', reference: '', paymentLink: '' };
 
+// Hero photos: assets/hero/NN.jpg (840x700), in the order they appear.
+// The number says where the face is (share of the photo width), so it stays visible when the photo is a narrow pill.
+const HERO_FOCUS = [.49, .41, .47, .49, .5, .51, .37, .5, .5, .5, .34, .5, .48, .47, .5, .425, .485];
+
 const DEPT_ICONS = {
   music: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>',
   media: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6" width="13" height="12" rx="2.5"/><path d="M15.5 10.5l6-3.5v10l-6-3.5"/></svg>',
@@ -230,7 +234,7 @@ function build() {
         + `
   <link rel="alternate" hreflang="x-default" href="${absUrl('en')}">`
         + (page.id === 'home' ? `
-  <link rel="preload" as="image" href="${root}assets/hero-poster.jpg" fetchpriority="high">` : '');
+  <link rel="preload" as="image" href="${root}assets/hero/01.jpg" fetchpriority="high">` : '');
       // Structured data for Google: the church, its address, phone and weekly services (home and visit pages).
       vars.jsonLd = (page.id === 'home' || page.id === 'visit') ? '<script type="application/ld+json">' + JSON.stringify({
         '@context': 'https://schema.org', '@type': 'Church',
@@ -326,6 +330,22 @@ function build() {
             <p class="where-line">${s.online ? t.gathOnline : `<a href="${LINKS.mapsPlace}" target="_blank" rel="noopener">Bräunlichgasse 24</a>`}</p>
             ${s.online ? `<a class="link" href="${LINKS.whatsappUrl}" target="_blank" rel="noopener">${t.askLink}</a>` : ''}
           </article>`).join('') + '\n        </div>';
+
+      // Home hero: photo row (main.js moves it), floating lights, running line of service times
+      if (page.id === 'home') {
+        const total = HERO_FOCUS.length;
+        vars.heroRow = `<div class="hero-row" id="heroRow" role="group" aria-label="${attrEsc(t.heroPhotos)}">` + HERO_FOCUS.map((focus, i) => {
+          const src = `${root}assets/hero/${pad2(i + 1)}.jpg`;
+          return `
+          <button type="button" data-focus="${focus}" aria-label="${attrEsc(t.heroPhotoShow.replace('{n}', i + 1).replace('{total}', total))}"><img ${i ? 'data-src' : 'src'}="${src}" alt="" width="840" height="700"></button>`;
+        }).join('') + '\n        </div>';
+        vars.heroDust = '<div class="hero-dust" aria-hidden="true">' + Array.from({ length: 16 }, (_, i) => {
+          const s = 2 + i % 3;
+          return `<i style="left:${(i * 37) % 100}%;top:${45 + (i * 23) % 55}%;width:${s}px;height:${s}px;animation-duration:${9 + i % 7}s;animation-delay:-${(i * 1.7).toFixed(1)}s"></i>`;
+        }).join('') + '</div>';
+        const line = [svc[2], svc[1], svc[0]].map(s => `${s.day}: ${s.name}, ${s.time}`).concat('Bräunlichgasse 24, 2700 Wiener Neustadt').map(x => `<span>${x}</span>`).join('');
+        vars.heroTicker = `<div class="hero-tick"><div class="hero-tick-in"><p>${line}</p>` + `<p aria-hidden="true">${line}</p>`.repeat(3) + '</div></div>';
+      }
 
       // resolve nested placeholders (page content may contain {{...}} from vars) in two passes
       const where = `${lang}/${page.id}`;
