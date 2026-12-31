@@ -2,6 +2,8 @@
 //  - /api/videos      -> the church's newest YouTube videos (+ live stream id when live), cached for a few minutes
 //  - /thumb/<id>.jpg  -> video preview pictures, served from this site so visitors do not contact YouTube until they press play
 //  - everything else  -> the static website (assets)
+import SAVED_VIDEOS from './src/data/videos.json';
+
 const CHANNEL_ID = 'UC7WvYHd-FKpB2IIH7Igz93A';
 const FEED_URL = `https://www.youtube.com/feeds/videos.xml?channel_id=${CHANNEL_ID}`;
 const LIVE_URL = `https://www.youtube.com/channel/${CHANNEL_ID}/live`;
@@ -23,6 +25,9 @@ function parseFeed(xml) {
   }).filter(v => v.id && ID_RE.test(v.id));
 }
 
+const LAST_GOOD = new Request('https://cache.internal/feed-last-good');
+const listResponse = (videos, ttl) => new Response(JSON.stringify(videos), { headers: { 'Content-Type': 'application/json', 'Cache-Control': `public, max-age=${ttl}` } });
+
 async function cached(ctx, key, ttl, produce) {
   const cache = caches.default;
   const req = new Request('https://cache.internal/' + key);
@@ -33,6 +38,8 @@ async function cached(ctx, key, ttl, produce) {
   return value;
 }
 
+// YouTube's feed regularly answers with errors for a while. Then use the last list that worked,
+// or the list saved at build time, and ask YouTube again after a minute.
 async function getVideos(ctx) {
   try {
     return await cached(ctx, 'feed-v1', 600, async () => {
@@ -40,9 +47,18 @@ async function getVideos(ctx) {
       if (!r.ok) throw new Error('feed ' + r.status);
       const videos = parseFeed(await r.text());
       if (!videos.length) throw new Error('empty feed');
+      ctx.waitUntil(caches.default.put(LAST_GOOD, listResponse(videos, 2592000)));
       return videos;
     });
-  } catch (e) { return []; }
+  } catch (e) {
+    console.warn('YouTube feed failed, using the saved list:', e.message);
+    const hit = await caches.default.match(LAST_GOOD);
+    const last = hit ? await hit.json() : [];
+    // whichever list is newer
+    const videos = last.length && last[0].date >= SAVED_VIDEOS[0].date ? last : SAVED_VIDEOS;
+    ctx.waitUntil(caches.default.put(new Request('https://cache.internal/feed-v1'), listResponse(videos, 60)));
+    return videos;
+  }
 }
 
 // Best effort: the channel's /live page names a watch URL and says isLiveNow only while a stream is running.
@@ -73,14 +89,18 @@ export default {
     const t = url.pathname.match(/^\/thumb\/([A-Za-z0-9_-]{11})\.jpg$/);
     if (t) {
       const id = t[1];
-      const [videos, live] = await Promise.all([getVideos(ctx), getLiveId(ctx)]);
-      if (!videos.some(v => v.id === id) && live !== id) return new Response('Not found', { status: 404 });
-      const sizes = url.searchParams.get('q') === 'mq' ? ['mqdefault'] : ['maxresdefault', 'hqdefault'];
-      for (const size of sizes) {
-        const r = await fetch(`https://i.ytimg.com/vi/${id}/${size}.jpg`, { cf: { cacheTtl: 86400, cacheEverything: true } });
-        if (r.ok) return new Response(r.body, { headers: { 'Content-Type': 'image/jpeg', 'Cache-Control': 'public, max-age=86400' } });
+      const missing = () => new Response('Not found', { status: 404, headers: { 'Cache-Control': 'no-store' } });
+      // videos known at build time need no question to YouTube's feed
+      if (!SAVED_VIDEOS.some(v => v.id === id)) {
+        const [videos, live] = await Promise.all([getVideos(ctx), getLiveId(ctx)]);
+        if (!videos.some(v => v.id === id) && live !== id) return missing();
       }
-      return new Response('Not found', { status: 404 });
+      const sizes = url.searchParams.get('q') === 'mq' ? ['mqdefault', 'hqdefault'] : ['maxresdefault', 'hqdefault'];
+      for (const size of sizes) {
+        const r = await fetch(`https://i.ytimg.com/vi/${id}/${size}.jpg`, { cf: { cacheTtlByStatus: { '200-299': 86400, '300-599': 0 }, cacheEverything: true } }).catch(() => null);
+        if (r && r.ok) return new Response(r.body, { headers: { 'Content-Type': 'image/jpeg', 'Cache-Control': 'public, max-age=86400' } });
+      }
+      return missing();
     }
 
     return env.ASSETS.fetch(request);

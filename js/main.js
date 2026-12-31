@@ -206,6 +206,16 @@
     var curId = (vPlay.href.match(/[?&]v=([A-Za-z0-9_-]{11})/) || [])[1];
     var fmtD = function (iso) { return new Date(iso + 'T00:00:00Z').toLocaleDateString(LOC[vlang] || 'en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }); };
     var capFor = function (v) { return /\d{2}\/\d{2}\/\d{4}/.test(v.title || '') ? svcTpl.replace('{date}', fmtD(v.date)) : (v.title || ''); };
+    // A preview picture that fails is asked for once more, then hidden: the purple background is better than a broken-picture sign
+    var thumbFail = function (img) {
+      var src = img.getAttribute('src') || '';
+      if (/[?&]r=1/.test(src)) { img.style.visibility = 'hidden'; return; }
+      setTimeout(function () { if (img.getAttribute('src') === src) img.src = src + (src.indexOf('?') < 0 ? '?' : '&') + 'r=1'; }, 1500);
+    };
+    var isThumb = function (t) { return t && t.tagName === 'IMG' && /thumb\//.test(t.getAttribute('src') || ''); };
+    document.addEventListener('error', function (e) { if (isThumb(e.target)) thumbFail(e.target); }, true);
+    document.addEventListener('load', function (e) { if (isThumb(e.target)) e.target.style.visibility = ''; }, true);
+    document.querySelectorAll('img[src*="thumb/"]').forEach(function (i) { if (i.complete && !i.naturalWidth && i.currentSrc) thumbFail(i); });
     var stopEmbed = function () {
       var f = stage.querySelector('iframe'); if (f) f.remove();
       vf.classList.remove('playing');
