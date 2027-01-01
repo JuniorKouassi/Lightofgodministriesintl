@@ -33,7 +33,7 @@ const GIVE = { holder: 'The Light of God Ministries', iban: 'AT74 3200 0000 1342
 
 // Hero photos: assets/hero/NN.jpg (840x700), in the order they appear.
 // The number says where the face is (share of the photo width), so it stays visible when the photo is a narrow pill.
-const HERO_FOCUS = [.49, .41, .47, .49, .5, .51, .37, .5, .5, .5, .34, .5, .48, .47, .5, .425, .485, .48, .43, .35, .50, .41, .50];
+const HERO_FOCUS = [.49, .41, .47, .49, .5, .51, .37, .5, .5, .5, .34, .5, .48, .47, .5, .425, .485, .48, .43, .35, .50, .41, .50, .47];
 
 const DEPT_ICONS = {
   music: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>',
